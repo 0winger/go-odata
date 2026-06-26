@@ -201,7 +201,7 @@ func (h *EntityHandler) handlePutMediaEntityValue(w http.ResponseWriter, r *http
 		// Only update specific media-related fields (case-sensitive match)
 		// CHG: Removed check on special fields
 		// if fieldName == "Content" || fieldName == "ContentType" || fieldName == "Size" || fieldName == "ModifiedAt" {
-		colName := toSnakeCase(fieldName)
+		// colName := toSnakeCase(fieldName)
 		updates[colName] = fieldValue
 		// }
 	}
