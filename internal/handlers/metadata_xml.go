@@ -88,7 +88,7 @@ func (h *MetadataHandler) buildMetadataDocument(model metadataModel, ver version
 	vocabularyAliases := metadata.VocabularyAliasMap()
 
 	builder.WriteString(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="%s">
+<edmx:Edmx xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" Version="%s">
 `, ver.String()))
 
 	// Add Reference elements for used vocabularies
