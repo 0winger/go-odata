@@ -155,5 +155,5 @@ func GetVersion(ctx context.Context) Version {
 		return v
 	}
 	// Default to the highest supported version
-	return Version{Major: 4, Minor: 1}
+	return Version{Major: 4, Minor: 0}
 }

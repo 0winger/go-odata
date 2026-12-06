@@ -128,7 +128,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	// Set the OData-Version header based on the negotiated version
 	// Use direct assignment to preserve exact casing per OData spec
-	w.Header()[response.HeaderODataVersion] = []string{negotiatedVersion.String()}
+	w.Header()[response.HeaderODataVersion] = []string{"4.0"}
 
 	if r.tryServeAsyncMonitor(w, req) {
 		return

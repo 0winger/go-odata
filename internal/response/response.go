@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-
-	"github.com/nlstn/go-odata/internal/version"
 )
 
 const (
@@ -15,8 +13,7 @@ const (
 
 // SetODataVersionHeaderFromRequest sets the OData-Version header based on the negotiated version in the request context.
 func SetODataVersionHeaderFromRequest(w http.ResponseWriter, r *http.Request) {
-	ver := version.GetVersion(r.Context())
-	w.Header().Set(HeaderODataVersion, ver.String())
+	w.Header().Set(HeaderODataVersion, "4.0")
 }
 
 // ODataResponse represents the structure of an OData JSON response.
