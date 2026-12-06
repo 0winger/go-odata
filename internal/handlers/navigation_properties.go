@@ -545,7 +545,7 @@ func (h *EntityHandler) handleNavigationCollectionItem(w http.ResponseWriter, r 
 				if itemKeyValue.IsValid() {
 					// Convert key value to string for comparison
 					itemKeyStr := fmt.Sprintf("%v", itemKeyValue.Interface())
-					if itemKeyStr == targetKey {
+					if itemKeyStr == unquoteSingleKey(targetKey) {
 						found = true
 						targetEntity = item.Interface()
 						break

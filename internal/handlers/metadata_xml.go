@@ -87,9 +87,9 @@ func (h *MetadataHandler) buildMetadataDocument(model metadataModel, ver version
 	usedVocabularies := model.collectUsedVocabularies()
 	vocabularyAliases := metadata.VocabularyAliasMap()
 
-	builder.WriteString(fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+	builder.WriteString(`<?xml version="1.0" encoding="UTF-8"?>
 <edmx:Edmx xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx" Version="4.0">
-`, ver.String()))
+`)
 
 	// Add Reference elements for used vocabularies
 	for _, ns := range usedVocabularies {

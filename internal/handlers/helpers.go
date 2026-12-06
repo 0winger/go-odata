@@ -371,11 +371,22 @@ func (h *EntityHandler) buildKeyQuery(db *gorm.DB, entityKey string) (*gorm.DB, 
 		if len(h.metadata.KeyProperties) != 1 {
 			return nil, fmt.Errorf("entity has composite keys, please use composite key format: key1=value1,key2=value2")
 		}
-		// Use cached column name from metadata
-		db = db.Where(fmt.Sprintf("%s = ?", h.metadata.KeyProperties[0].ColumnName), entityKey)
+		// Use cached column name from metadata. A string key may arrive as an OData literal
+		// (e.g. 'abc' from @odata.bind or a navigation path), so strip the quotes first.
+		db = db.Where(fmt.Sprintf("%s = ?", h.metadata.KeyProperties[0].ColumnName), unquoteSingleKey(entityKey))
 	}
 
 	return db, nil
+}
+
+// unquoteSingleKey returns the plain value of a single-valued entity key. String keys are
+// written as OData string literals ('abc', with ” as escaped quote); numeric and other
+// unquoted keys, and values that are not well-formed literals, are returned unchanged.
+func unquoteSingleKey(key string) string {
+	if unquoted, ok, err := unquoteODataStringLiteral(strings.TrimSpace(key)); err == nil && ok {
+		return unquoted
+	}
+	return key
 }
 
 // toSnakeCase converts a camelCase or PascalCase string to snake_case
