@@ -44,6 +44,8 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request, allowAsync b
 		}
 	}
 
+	s.stripOperationNamespace(r)
+
 	// Validate odata.metadata parameter before processing
 	if err := response.ValidateODataMetadata(r); err != nil {
 		if writeErr := response.WriteError(w, r, http.StatusBadRequest, "InvalidMetadataValue", err.Error()); writeErr != nil {
@@ -67,4 +69,39 @@ func (s *Service) serveHTTP(w http.ResponseWriter, r *http.Request, allowAsync b
 	}
 
 	s.runtime.ServeHTTP(w, r, allowAsync)
+}
+
+// stripOperationNamespace turns namespace qualified operation segments
+// (Heroes('x')/ns.MyAction) into plain ones (Heroes('x')/MyAction). OData clients
+// such as UI5 always qualify bound operations; the router looks them up by name.
+func (s *Service) stripOperationNamespace(r *http.Request) {
+	prefix := s.namespace + "."
+	if s.namespace == "" || !strings.Contains(r.URL.Path, "/"+prefix) {
+		return
+	}
+	segments := strings.Split(r.URL.Path, "/")
+	changed := false
+	for i, seg := range segments {
+		if !strings.HasPrefix(seg, prefix) {
+			continue
+		}
+		name := strings.TrimPrefix(seg, prefix)
+		bare := name
+		if idx := strings.Index(bare, "("); idx != -1 {
+			bare = bare[:idx]
+		}
+		if strings.Contains(bare, ".") {
+			continue // type cast or nested namespace
+		}
+		_, isAction := s.actions[bare]
+		_, isFunction := s.functions[bare]
+		if isAction || isFunction {
+			segments[i] = name
+			changed = true
+		}
+	}
+	if changed {
+		r.URL.Path = strings.Join(segments, "/")
+		r.URL.RawPath = ""
+	}
 }
