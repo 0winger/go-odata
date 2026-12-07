@@ -535,7 +535,7 @@ func analyzeNavigationProperty(property *PropertyMetadata, field reflect.StructF
 				resolveManyToManyJoinInfo(property, ownerType)
 			} else {
 				// Compute and cache the foreign key column name (respects GORM foreignKey: tags)
-				property.ForeignKeyColumnName = getForeignKeyColumnName(property)
+				property.ForeignKeyColumnName = getForeignKeyColumnName(property, fieldType, ownerType)
 			}
 
 			// Extract referential constraints from GORM tags (only for foreignKey/references)
@@ -1659,7 +1659,7 @@ func resolveManyToManyJoinInfo(property *PropertyMetadata, ownerType reflect.Typ
 	}
 }
 
-func getForeignKeyColumnName(prop *PropertyMetadata) string {
+func getForeignKeyColumnName(prop *PropertyMetadata, targetType, ownerType reflect.Type) string {
 	if prop == nil || !prop.IsNavigationProp {
 		return ""
 	}
@@ -1675,7 +1675,7 @@ func getForeignKeyColumnName(prop *PropertyMetadata) string {
 				fkFields := strings.Split(fkField, ",")
 				snakeCaseFields := make([]string, len(fkFields))
 				for i, field := range fkFields {
-					snakeCaseFields[i] = toSnakeCase(strings.TrimSpace(field))
+					snakeCaseFields[i] = foreignKeyColumn(strings.TrimSpace(field), targetType, ownerType)
 				}
 				return strings.Join(snakeCaseFields, ",")
 			}
@@ -1709,4 +1709,27 @@ func toSnakeCase(s string) string {
 		result.WriteRune(r)
 	}
 	return strings.ToLower(result.String())
+}
+
+// foreignKeyColumn returns the column of the foreign key field, which lives on the
+// related struct (has-many) or on the owner (belongs-to): its explicit gorm
+// "column:" tag if present, else the snake_case convention.
+func foreignKeyColumn(fieldName string, structTypes ...reflect.Type) string {
+	for _, t := range structTypes {
+		for t != nil && (t.Kind() == reflect.Ptr || t.Kind() == reflect.Slice) {
+			t = t.Elem()
+		}
+		if t == nil || t.Kind() != reflect.Struct {
+			continue
+		}
+		if f, ok := t.FieldByName(fieldName); ok {
+			for _, part := range strings.Split(f.Tag.Get("gorm"), ";") {
+				part = strings.TrimSpace(part)
+				if strings.HasPrefix(part, "column:") {
+					return strings.TrimPrefix(part, "column:")
+				}
+			}
+		}
+	}
+	return toSnakeCase(fieldName)
 }

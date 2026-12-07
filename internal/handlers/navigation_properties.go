@@ -237,6 +237,23 @@ func (h *EntityHandler) buildNavigationRelatedQuery(parent interface{}, navProp 
 	relatedDB := h.db.Model(reflect.New(targetMetadata.EntityType).Interface())
 	parentValue := reflect.ValueOf(parent).Elem()
 
+	// Many-to-many: restrict the target through the join table.
+	if navProp.IsManyToMany && navProp.JoinTableName != "" &&
+		navProp.JoinTableForeignKey != "" && navProp.JoinTableReferencesColumn != "" &&
+		!strings.Contains(navProp.JoinTableForeignKey, ",") && !strings.Contains(navProp.JoinTableReferencesColumn, ",") &&
+		len(h.metadata.KeyProperties) == 1 && len(targetMetadata.KeyProperties) == 1 {
+		parentKey := parentValue.FieldByName(h.metadata.KeyProperties[0].Name)
+		targetKeyColumn := targetMetadata.KeyProperties[0].ColumnName
+		if targetKeyColumn == "" {
+			targetKeyColumn = toSnakeCase(targetMetadata.KeyProperties[0].Name)
+		}
+		if parentKey.IsValid() {
+			return relatedDB.Where(fmt.Sprintf("%s IN (SELECT %s FROM %s WHERE %s = ?)",
+				targetKeyColumn, navProp.JoinTableReferencesColumn, navProp.JoinTableName, navProp.JoinTableForeignKey),
+				parentKey.Interface())
+		}
+	}
+
 	// Prefer explicit referential constraints from GORM foreignKey/references tags.
 	if len(navProp.ReferentialConstraints) > 0 {
 		for dependentProp, principalProp := range navProp.ReferentialConstraints {
