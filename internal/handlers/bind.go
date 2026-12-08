@@ -80,7 +80,123 @@ func (h *EntityHandler) processODataBindAnnotations(ctx context.Context, entity 
 		}
 	}
 
+	if err := h.processNestedBindAnnotations(ctx, entityValue, requestData, ctxDB); err != nil {
+		return nil, err
+	}
+
 	return pendingBindings, nil
+}
+
+// processNestedBindAnnotations applies @odata.bind annotations that sit inside inline (deep insert)
+// navigation objects, e.g. {"WeaponItem": {"Skill@odata.bind": "Skills('X')"}}. The nested structs
+// were already filled from the JSON body, which ignores the annotations, so the foreign keys of the
+// nested entities are set here (recursively). Collection-valued bindings inside nested objects are
+// rejected because they could only be applied after the nested entity is saved.
+func (h *EntityHandler) processNestedBindAnnotations(ctx context.Context, entityValue reflect.Value, requestData map[string]interface{}, db *gorm.DB) error {
+	for key, value := range requestData {
+		if strings.Contains(key, "@") {
+			continue
+		}
+		navProp := h.findNavigationProperty(key)
+		if navProp == nil {
+			continue
+		}
+		var items []map[string]interface{}
+		switch v := value.(type) {
+		case map[string]interface{}:
+			items = []map[string]interface{}{v}
+		case []interface{}:
+			for _, elem := range v {
+				m, ok := elem.(map[string]interface{})
+				if !ok {
+					items = nil
+					break
+				}
+				items = append(items, m)
+			}
+		}
+		if len(items) == 0 || !containsBindAnnotation(items) {
+			continue
+		}
+		targetMeta := h.findTargetEntityMetadataByType(navProp.NavigationTarget)
+		if targetMeta == nil {
+			return fmt.Errorf("entity type '%s' for navigation property '%s' is not registered", navProp.NavigationTarget, key)
+		}
+		field := entityValue.FieldByName(navProp.Name)
+		if !field.IsValid() {
+			continue
+		}
+		nestedHandler := NewEntityHandler(db, targetMeta, h.logger)
+		nestedHandler.SetEntitiesMetadata(h.entitiesMetadata)
+
+		nestedValues := make([]reflect.Value, 0, len(items))
+		switch field.Kind() {
+		case reflect.Ptr:
+			if field.IsNil() {
+				continue
+			}
+			nestedValues = append(nestedValues, field.Elem())
+		case reflect.Struct:
+			nestedValues = append(nestedValues, field)
+		case reflect.Slice:
+			if field.Len() != len(items) {
+				continue
+			}
+			for i := range items {
+				el := field.Index(i)
+				if el.Kind() == reflect.Ptr {
+					if el.IsNil() {
+						nestedValues = append(nestedValues, reflect.Value{})
+						continue
+					}
+					el = el.Elem()
+				}
+				nestedValues = append(nestedValues, el)
+			}
+		default:
+			continue
+		}
+		if len(nestedValues) != len(items) {
+			continue
+		}
+		for i, item := range items {
+			if !nestedValues[i].IsValid() {
+				continue
+			}
+			pending, err := nestedHandler.processODataBindAnnotations(ctx, nestedValues[i].Addr().Interface(), item, db)
+			if err != nil {
+				return fmt.Errorf("in nested navigation property '%s': %w", key, err)
+			}
+			if len(pending) > 0 {
+				return fmt.Errorf("collection-valued @odata.bind inside nested navigation property '%s' is not supported", key)
+			}
+		}
+	}
+	return nil
+}
+
+// containsBindAnnotation reports whether any of the objects (or their nested objects) carries an @odata.bind annotation.
+func containsBindAnnotation(items []map[string]interface{}) bool {
+	for _, item := range items {
+		for k, v := range item {
+			if strings.HasSuffix(k, "@odata.bind") {
+				return true
+			}
+			switch n := v.(type) {
+			case map[string]interface{}:
+				if containsBindAnnotation([]map[string]interface{}{n}) {
+					return true
+				}
+			case []interface{}:
+				for _, e := range n {
+					if m, ok := e.(map[string]interface{}); ok && containsBindAnnotation([]map[string]interface{}{m}) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // processODataBindAnnotationsForUpdate is similar to processODataBindAnnotations but also
