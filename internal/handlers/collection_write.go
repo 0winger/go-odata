@@ -120,7 +120,7 @@ func (h *EntityHandler) handlePostEntity(w http.ResponseWriter, r *http.Request)
 		}
 
 		if err := tx.Create(entity).Error; err != nil {
-			WriteError(w, r, http.StatusInternalServerError, ErrMsgDatabaseError, err.Error())
+			h.writeDatabaseError(w, r, err)
 			return newTransactionHandledError(err)
 		}
 

@@ -9,6 +9,7 @@ import (
 	"reflect"
 
 	"github.com/nlstn/go-odata/internal/etag"
+	"github.com/nlstn/go-odata/internal/hookerrors"
 	"github.com/nlstn/go-odata/internal/odataerrors"
 	"github.com/nlstn/go-odata/internal/preference"
 	"github.com/nlstn/go-odata/internal/query"
@@ -279,8 +280,15 @@ func (h *EntityHandler) fetchAndVerifyEntity(db *gorm.DB, entityKey string, w ht
 	return entity, nil
 }
 
-// writeDatabaseError writes a database error response
+// writeDatabaseError writes a database error response.
+// A HookError returned by a GORM hook (BeforeCreate/BeforeUpdate/...) surfaces here as a database error;
+// it keeps its own status code (e.g. 400) and message instead of being reported as 500.
 func (h *EntityHandler) writeDatabaseError(w http.ResponseWriter, r *http.Request, err error) {
+	var hookErr *hookerrors.HookError
+	if errors.As(err, &hookErr) {
+		h.writeHookError(w, r, err, http.StatusInternalServerError, ErrMsgDatabaseError)
+		return
+	}
 	if writeErr := response.WriteError(w, r, http.StatusInternalServerError, ErrMsgDatabaseError, err.Error()); writeErr != nil {
 		h.logger.Error("Error writing error response", "error", writeErr)
 	}
