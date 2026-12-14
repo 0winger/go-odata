@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -1902,5 +1905,54 @@ func TestJSONBatch_IDEchoedInResponse(t *testing.T) {
 	r0 := responses[0].(map[string]interface{})
 	if r0["id"] != "uniqueID-123" {
 		t.Errorf("Expected echoed id=uniqueID-123, got %v", r0["id"])
+	}
+}
+
+func TestBatchHandler_ChangesetResponseNested(t *testing.T) {
+	handler, _, _ := setupBatchTestHandler(t)
+
+	body := "--b\r\nContent-Type: multipart/mixed; boundary=cs\r\n\r\n" +
+		"--cs\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n" +
+		"POST /BatchTestProducts HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"Name\":\"A\",\"Price\":1,\"Category\":\"X\"}\r\n" +
+		"--cs\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n" +
+		"POST /BatchTestProducts HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"Name\":\"B\",\"Price\":2,\"Category\":\"X\"}\r\n" +
+		"--cs--\r\n\r\n--b--\r\n"
+
+	req := httptest.NewRequest(http.MethodPost, "/$batch", strings.NewReader(body))
+	req.Header.Set("Content-Type", "multipart/mixed; boundary=b")
+	w := httptest.NewRecorder()
+	handler.HandleBatch(w, req)
+
+	_, params, err := mime.ParseMediaType(w.Header().Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer := multipart.NewReader(w.Body, params["boundary"])
+	part, err := outer.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, csParams, err := mime.ParseMediaType(part.Header.Get("Content-Type"))
+	if err != nil || mt != "multipart/mixed" {
+		t.Fatalf("outer part = %q (%v), want nested multipart/mixed", mt, err)
+	}
+	inner := multipart.NewReader(part, csParams["boundary"])
+	n := 0
+	for {
+		p, err := inner.NextPart()
+		if err != nil {
+			break
+		}
+		data, _ := io.ReadAll(p)
+		if !strings.HasPrefix(string(data), "HTTP/1.1 201") {
+			t.Errorf("inner response %d = %q", n, data)
+		}
+		n++
+	}
+	if n != 2 {
+		t.Errorf("inner parts = %d, want 2", n)
+	}
+	if _, err := outer.NextPart(); err != io.EOF {
+		t.Errorf("expected a single outer part, got err=%v", err)
 	}
 }

@@ -97,6 +97,9 @@ type batchResponse struct {
 	Headers    http.Header
 	Body       []byte
 	ContentID  string // Content-ID to include in the response MIME part envelope
+	// ChangesetID is non-zero for responses of a successful changeset; they are written
+	// as one nested multipart/mixed part (OData v4 §11.7.4).
+	ChangesetID int
 }
 
 // jsonBatchRequestItem represents a single request object in a JSON batch envelope.
@@ -201,6 +204,7 @@ func (h *BatchHandler) HandleBatch(w http.ResponseWriter, r *http.Request) {
 	// Parse multipart request
 	reader := multipart.NewReader(r.Body, boundary)
 	responses := []batchResponse{}
+	changesetID := 0
 
 	for {
 		part, err := reader.NextPart()
@@ -241,6 +245,12 @@ func (h *BatchHandler) HandleBatch(w http.ResponseWriter, r *http.Request) {
 					h.logger.Error("Error writing error response", "error", err)
 				}
 				return
+			}
+			changesetID++
+			if allSucceeded(changesetResponses) {
+				for i := range changesetResponses {
+					changesetResponses[i].ChangesetID = changesetID
+				}
 			}
 			responses = append(responses, changesetResponses...)
 		} else if partMediaType == "application/http" {
@@ -797,63 +807,34 @@ func (h *BatchHandler) writeBatchResponse(w http.ResponseWriter, responses []bat
 	w.Header().Set("Content-Type", fmt.Sprintf("multipart/mixed; boundary=%s", boundary))
 	w.WriteHeader(http.StatusOK)
 
-	// Write each response as a multipart part
-	for _, resp := range responses {
-		if _, err := fmt.Fprintf(w, "--%s\r\n", boundary); err != nil {
-			h.logger.Error("Error writing boundary", "error", err)
+	for i := 0; i < len(responses); {
+		resp := responses[i]
+		if resp.ChangesetID == 0 {
+			if !h.writeResponsePart(w, boundary, resp) {
+				return
+			}
+			i++
+			continue
+		}
+		j := i
+		for j < len(responses) && responses[j].ChangesetID == resp.ChangesetID {
+			j++
+		}
+		csBoundary := fmt.Sprintf("changesetresponse_%s", generateBoundary())
+		if _, err := fmt.Fprintf(w, "--%s\r\nContent-Type: multipart/mixed; boundary=%s\r\n\r\n", boundary, csBoundary); err != nil {
+			h.logger.Error("Error writing changeset header", "error", err)
 			return
 		}
-		if _, err := fmt.Fprintf(w, "Content-Type: application/http\r\n"); err != nil {
-			h.logger.Error("Error writing content type", "error", err)
-			return
-		}
-		if _, err := fmt.Fprintf(w, "Content-Transfer-Encoding: binary\r\n"); err != nil {
-			h.logger.Error("Error writing encoding", "error", err)
-			return
-		}
-		// Echo Content-ID in the response MIME part envelope if it was present in the request
-		// Per OData v4 spec section 11.7.4, the Content-ID MUST be echoed back
-		if resp.ContentID != "" {
-			if _, err := fmt.Fprintf(w, "Content-ID: %s\r\n", resp.ContentID); err != nil {
-				h.logger.Error("Error writing Content-ID", "error", err)
+		for _, inner := range responses[i:j] {
+			if !h.writeResponsePart(w, csBoundary, inner) {
 				return
 			}
 		}
-		if _, err := fmt.Fprintf(w, "\r\n"); err != nil {
-			h.logger.Error("Error writing newline", "error", err)
+		if _, err := fmt.Fprintf(w, "--%s--\r\n\r\n", csBoundary); err != nil {
+			h.logger.Error("Error writing changeset boundary", "error", err)
 			return
 		}
-
-		// Write status line
-		if _, err := fmt.Fprintf(w, "HTTP/1.1 %d %s\r\n", resp.StatusCode, http.StatusText(resp.StatusCode)); err != nil {
-			h.logger.Error("Error writing status line", "error", err)
-			return
-		}
-
-		// Write headers
-		for key, values := range resp.Headers {
-			for _, value := range values {
-				if _, err := fmt.Fprintf(w, "%s: %s\r\n", key, value); err != nil {
-					h.logger.Error("Error writing header", "error", err)
-					return
-				}
-			}
-		}
-
-		if _, err := fmt.Fprintf(w, "\r\n"); err != nil {
-			h.logger.Error("Error writing newline", "error", err)
-			return
-		}
-
-		// Write body
-		if _, err := w.Write(resp.Body); err != nil {
-			h.logger.Error("Error writing body", "error", err)
-			return
-		}
-		if _, err := fmt.Fprintf(w, "\r\n"); err != nil {
-			h.logger.Error("Error writing newline", "error", err)
-			return
-		}
+		i = j
 	}
 
 	// Write final boundary
@@ -861,6 +842,76 @@ func (h *BatchHandler) writeBatchResponse(w http.ResponseWriter, responses []bat
 		h.logger.Error("Error writing final boundary", "error", err)
 	}
 }
+
+// writeResponsePart writes one application/http response part; it reports false on a write error.
+func (h *BatchHandler) writeResponsePart(w http.ResponseWriter, boundary string, resp batchResponse) bool {
+	if _, err := fmt.Fprintf(w, "--%s\r\n", boundary); err != nil {
+		h.logger.Error("Error writing boundary", "error", err)
+		return false
+	}
+	if _, err := fmt.Fprintf(w, "Content-Type: application/http\r\n"); err != nil {
+		h.logger.Error("Error writing content type", "error", err)
+		return false
+	}
+	if _, err := fmt.Fprintf(w, "Content-Transfer-Encoding: binary\r\n"); err != nil {
+		h.logger.Error("Error writing encoding", "error", err)
+		return false
+	}
+	// Echo Content-ID in the response MIME part envelope if it was present in the request
+	// Per OData v4 spec section 11.7.4, the Content-ID MUST be echoed back
+	if resp.ContentID != "" {
+		if _, err := fmt.Fprintf(w, "Content-ID: %s\r\n", resp.ContentID); err != nil {
+			h.logger.Error("Error writing Content-ID", "error", err)
+			return false
+		}
+	}
+	if _, err := fmt.Fprintf(w, "\r\n"); err != nil {
+		h.logger.Error("Error writing newline", "error", err)
+		return false
+	}
+
+	// Write status line
+	if _, err := fmt.Fprintf(w, "HTTP/1.1 %d %s\r\n", resp.StatusCode, http.StatusText(resp.StatusCode)); err != nil {
+		h.logger.Error("Error writing status line", "error", err)
+		return false
+	}
+
+	// Write headers
+	for key, values := range resp.Headers {
+		for _, value := range values {
+			if _, err := fmt.Fprintf(w, "%s: %s\r\n", key, value); err != nil {
+				h.logger.Error("Error writing header", "error", err)
+				return false
+			}
+		}
+	}
+
+	if _, err := fmt.Fprintf(w, "\r\n"); err != nil {
+		h.logger.Error("Error writing newline", "error", err)
+		return false
+	}
+
+	// Write body
+	if _, err := w.Write(resp.Body); err != nil {
+		h.logger.Error("Error writing body", "error", err)
+		return false
+	}
+	if _, err := fmt.Fprintf(w, "\r\n"); err != nil {
+		h.logger.Error("Error writing newline", "error", err)
+		return false
+	}
+	return true
+}
+
+func allSucceeded(responses []batchResponse) bool {
+	for _, r := range responses {
+		if r.StatusCode < 200 || r.StatusCode >= 300 {
+			return false
+		}
+	}
+	return len(responses) > 0
+}
+
 
 // handleJSONBatch processes a JSON-encoded batch request per OData JSON Format v4.01 §19.
 //
